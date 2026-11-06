@@ -1382,7 +1382,7 @@ APPS.library={title:'App Library',w:290,h:300,draw(g){
 /* ---------- Video player (added): own window, own <video>, nothing else touched ---------- */
 {
 const VP=store.get('lumen_video',{});
-const V={url:null,name:'',loaded:false,want:false,seen:0,lt:-1,lastCap:0,rt:0,cv:null,cx:null,cw:0,ch:0,scrub:null,sk:0,vscrub:false,
+const V={url:null,name:'',loaded:false,want:false,seen:0,lt:-1,lastCap:0,rt:0,cv:null,cx:null,cw:0,ch:0,scrub:null,sk:0,vscrub:false,ctl:true,
   vol:typeof VP.vol==='number'?clamp(VP.vol,0,1):0.8,rate:[0.5,1,1.5,2].includes(VP.rate)?VP.rate:1,loop:!!VP.loop,muted:false};
 const savePrefs=()=>store.set('lumen_video',{vol:V.vol,rate:V.rate,loop:V.loop});
 const vid=document.createElement('video');
@@ -1438,6 +1438,9 @@ inp.addEventListener('change',()=>{
   const w=wins.find(x=>x.app==='video'&&!x.cl);if(!w)openApp('video');
   V.want=true;play();
 });
+/* window adapts to the video's aspect ratio (fixed width, height follows, clamped for very tall/wide clips) */
+function fitWin(){const vw=vid.videoWidth,vh=vid.videoHeight;if(!vw||!vh)return;const ch=clamp(Math.round(320*vh/vw),150,400);for(const w of wins)if(w.app==='video'){w.w=320;w.h=ch+TB;}}
+vid.addEventListener('loadedmetadata',fitWin);
 vid.addEventListener('seeked',()=>{V.lt=-1;});
 vid.addEventListener('ended',()=>{V.want=false;});
 vid.addEventListener('error',()=>{if(!V.url)return;toast('Cannot play that video');release();});
@@ -1450,27 +1453,39 @@ setInterval(()=>{
 },500);
 
 APPS.video={title:'Video',w:320,h:296,draw(g){
-  const c=g.c,w=g.w,eye=g.eye,vh=160;
+  const c=g.c,w=g.w,eye=g.eye,fh=g.h,vh=fh-110;
   V.seen=NOW;
   if(!V.loaded){
-    c.fillStyle='rgba(0,0,0,0.45)';c.fillRect(0,0,w,vh);
-    g.t('No video loaded',w/2,vh/2-22,{align:'center',size:14,weight:600});
-    g.t('Pick one from your phone',w/2,vh/2-2,{align:'center',size:11,color:'rgba(255,255,255,.6)'});
-    g.btn('open0',w/2-60,vh/2+16,120,34,'Open video',askVideo,{size:13,fill:ON});
-    g.t('Plays on-device, nothing is uploaded',w/2,vh+30,{align:'center',size:9.5,color:'rgba(255,255,255,.5)'});
+    c.fillStyle='rgba(0,0,0,0.45)';c.fillRect(0,0,w,160);
+    g.t('No video loaded',w/2,160/2-22,{align:'center',size:14,weight:600});
+    g.t('Pick one from your phone',w/2,160/2-2,{align:'center',size:11,color:'rgba(255,255,255,.6)'});
+    g.btn('open0',w/2-60,160/2+16,120,34,'Open video',askVideo,{size:13,fill:ON});
+    g.t('Plays on-device, nothing is uploaded',w/2,190,{align:'center',size:9.5,color:'rgba(255,255,255,.5)'});
     return;
   }
-  if(eye===0){if(V.want&&vid.paused&&!vid.ended&&NOW-V.rt>400)play();capture();}
-  const d=dur(),cur=vid.currentTime||0;
-  c.fillStyle='#000';c.fillRect(0,0,w,vh);
-  if(V.cw){const sc=Math.min(w/V.cw,vh/V.ch),dw=V.cw*sc,dh=V.ch*sc;c.drawImage(V.cv,(w-dw)/2,(vh-dh)/2,dw,dh);}
-  g.area(0,0,w,vh,{drag:()=>{},end:(tx,ty)=>{if(Math.abs(tx)<8&&Math.abs(ty)<8)toggle();}});
+  if(eye===0&&V.want&&vid.paused&&!vid.ended&&NOW-V.rt>400)play();
+  if(eye===0)capture();
+  const d=dur(),cur=vid.currentTime||0,ctl=V.ctl;
+  /* everything below is clipped to the window's rounded bottom corners */
+  c.save();
+  const R=16;c.beginPath();c.moveTo(0,0);c.lineTo(w,0);c.lineTo(w,fh-R);c.arcTo(w,fh,w-R,fh,R);c.lineTo(R,fh);c.arcTo(0,fh,0,fh-R,R);c.closePath();c.clip();
+  c.fillStyle='#000';c.fillRect(0,0,w,fh);
+  if(V.cw){const sc=Math.min(w/V.cw,fh/V.ch),dw=V.cw*sc,dh=V.ch*sc;c.drawImage(V.cv,(w-dw)/2,(fh-dh)/2,dw,dh);}
+  g.area(0,0,w,ctl?vh:fh,{drag:()=>{},end:(tx,ty)=>{if(Math.abs(tx)<8&&Math.abs(ty)<8)toggle();}});
+  const mid=(ctl?vh:fh)/2;
   if(vid.paused){
-    c.fillStyle='rgba(0,0,0,0.35)';c.fillRect(0,0,w,vh);
-    c.beginPath();c.arc(w/2,vh/2,24,0,6.283);c.fillStyle='rgba(255,255,255,0.22)';c.fill();
-    c.beginPath();c.moveTo(w/2-7,vh/2-11);c.lineTo(w/2-7,vh/2+11);c.lineTo(w/2+12,vh/2);c.closePath();c.fillStyle='#fff';c.fill();
+    c.fillStyle='rgba(0,0,0,0.3)';c.fillRect(0,0,w,fh);
+    c.beginPath();c.arc(w/2,mid,24,0,6.283);c.fillStyle='rgba(255,255,255,0.22)';c.fill();
+    c.beginPath();c.moveTo(w/2-7,mid-11);c.lineTo(w/2-7,mid+11);c.lineTo(w/2+12,mid);c.closePath();c.fillStyle='#fff';c.fill();
     c.font='500 10px '+FONT;g.t(fit(c,V.name,w-16),8,10,{size:10,color:'rgba(255,255,255,.75)'});
-  }else if(vid.readyState<3)g.t('Loading…',w/2,vh/2,{align:'center',size:11,color:'rgba(255,255,255,.8)'});
+  }else if(vid.readyState<3)g.t('Loading…',w/2,mid,{align:'center',size:11,color:'rgba(255,255,255,.8)'});
+  if(!ctl){
+    if(d){c.fillStyle='rgba(143,227,200,0.7)';c.fillRect(0,fh-2,w*clamp(cur/d,0,1),2);}
+    g.btn('vsh',w-66,fh-32,58,24,'Controls',()=>{V.ctl=true;},{size:10,fill:'rgba(0,0,0,0.5)'});
+    c.restore();return;
+  }
+  const gr=c.createLinearGradient(0,vh-10,0,fh);gr.addColorStop(0,'rgba(0,0,0,0)');gr.addColorStop(0.35,'rgba(0,0,0,0.7)');gr.addColorStop(1,'rgba(0,0,0,0.85)');
+  c.fillStyle=gr;c.fillRect(0,vh-10,w,fh-vh+10);
   /* seek slider */
   const sy=vh+6,SX=12,SW=w-24,frac=V.scrub!=null?V.scrub:(d?clamp(cur/d,0,1):0);
   const scrubTo=lx=>{if(!d)return;V.scrub=clamp((lx-SX)/SW,0,1);const t=performance.now();if(t-V.sk>250){V.sk=t;seekTo(V.scrub*d);}};
@@ -1488,8 +1503,8 @@ APPS.video={title:'Video',w:320,h:296,draw(g){
   g.btn('vs',158,cy,44,30,V.rate+'x',cycleRate,{size:11.5});
   g.btn('vl',206,cy,44,30,'Loop',toggleLoop,{size:11,fill:V.loop?ON:undefined});
   g.btn('vo',254,cy,58,30,'Open',askVideo,{size:11});
-  /* volume slider */
-  const vy=vh+82,VX=90,VW=w-180,vv=V.muted?0:V.vol;
+  /* volume slider + hide button */
+  const vy=vh+82,VX=90,VW=w-200,vv=V.muted?0:V.vol;
   const setV=lx=>{setVol((lx-VX)/VW);};
   g.btn('vm',8,vy,48,24,(V.muted||V.vol===0)?'Muted':'Sound',toggleMute,{size:10.5});
   g.btn('vd',60,vy,24,24,'−',()=>setVol(V.vol-0.1),{size:14});
@@ -1497,8 +1512,10 @@ APPS.video={title:'Video',w:320,h:296,draw(g){
   rr(c,VX,vy+10,VW,4,2);c.fillStyle='rgba(255,255,255,0.2)';c.fill();
   if(vv>0){rr(c,VX,vy+10,Math.max(4,VW*vv),4,2);c.fillStyle=ACCENT;c.fill();}
   c.beginPath();c.arc(VX+VW*vv,vy+12,6,0,6.283);c.fillStyle='#fff';c.fill();
-  g.btn('vu',236,vy,24,24,'+',()=>setVol(V.vol+0.1),{size:14});
-  g.t(Math.round(vv*100)+'%',286,vy+12,{size:10,align:'center',color:'rgba(255,255,255,.75)'});
+  g.btn('vu',VX+VW+6,vy,24,24,'+',()=>setVol(V.vol+0.1),{size:14});
+  g.t(Math.round(vv*100)+'%',VX+VW+46,vy+12,{size:10,align:'center',color:'rgba(255,255,255,.75)'});
+  g.btn('vh',272,vy,40,24,'Hide',()=>{V.ctl=false;},{size:10.5});
+  c.restore();
 }};
 /* register in the App Library, dock colours, assistant and icon set (library grid gets one more row) */
 LIB.push('video');DCOL.video='#ffa45c';APPNAME.video='Video';ALIAS.video=['video','videos','video player','movie','movies'];
