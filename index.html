@@ -1379,6 +1379,140 @@ APPS.library={title:'App Library',w:290,h:300,draw(g){
 }};
 
 
+/* ---------- Video player (added): own window, own <video>, nothing else touched ---------- */
+{
+const VP=store.get('lumen_video',{});
+const V={url:null,name:'',loaded:false,want:false,seen:0,lt:-1,lastCap:0,rt:0,cv:null,cx:null,cw:0,ch:0,scrub:null,sk:0,vscrub:false,
+  vol:typeof VP.vol==='number'?clamp(VP.vol,0,1):0.8,rate:[0.5,1,1.5,2].includes(VP.rate)?VP.rate:1,loop:!!VP.loop,muted:false};
+const savePrefs=()=>store.set('lumen_video',{vol:V.vol,rate:V.rate,loop:V.loop});
+const vid=document.createElement('video');
+vid.playsInline=true;vid.setAttribute('playsinline','');vid.preload='auto';vid.disablePictureInPicture=true;vid.setAttribute('disableremoteplayback','');
+vid.style.cssText='position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
+document.body.appendChild(vid);
+const inp=document.createElement('input');inp.type='file';inp.accept='video/*';inp.style.display='none';document.body.appendChild(inp);
+vid.volume=V.vol;vid.loop=V.loop;vid.defaultPlaybackRate=V.rate;vid.playbackRate=V.rate;
+const fmt=t=>{if(!isFinite(t)||t<0)t=0;t=Math.floor(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return (h?h+':'+(m<10?'0':''):'')+m+':'+(s<10?'0':'')+s;};
+const askVideo=()=>pending(()=>inp.click(),'to choose a video');
+const dur=()=>isFinite(vid.duration)?vid.duration:0;
+function play(){
+  V.rt=NOW;const p=vid.play();
+  if(p&&p.catch)p.catch(()=>{
+    if(!vid.muted){vid.muted=true;V.muted=true;const q=vid.play();if(q&&q.catch)q.catch(()=>{V.want=false;});toast('Autoplay blocked - started muted');}
+    else V.want=false;
+  });
+}
+function toggle(){
+  if(!V.loaded){askVideo();return;}
+  if(vid.paused||vid.ended){if(vid.ended)vid.currentTime=0;V.want=true;play();}
+  else{V.want=false;vid.pause();}
+}
+function seekTo(t){const d=dur();if(!d)return;vid.currentTime=clamp(t,0,d);}
+function skip(d){seekTo((vid.currentTime||0)+d);}
+function setVol(v){V.vol=clamp(Math.round(v*100)/100,0,1);vid.volume=V.vol;if(V.vol>0&&V.muted){V.muted=false;vid.muted=false;}}
+function toggleMute(){V.muted=!V.muted;vid.muted=V.muted;if(!V.muted&&V.vol===0)setVol(0.5);}
+function cycleRate(){const r=[0.5,1,1.5,2];V.rate=r[(r.indexOf(V.rate)+1)%r.length];vid.defaultPlaybackRate=V.rate;vid.playbackRate=V.rate;savePrefs();}
+function toggleLoop(){V.loop=!V.loop;vid.loop=V.loop;savePrefs();}
+function release(){
+  try{vid.pause();}catch(e){}
+  const u=V.url;V.url=null;V.loaded=false;V.want=false;V.name='';V.lt=-1;V.cw=0;V.scrub=null;
+  vid.removeAttribute('src');try{vid.load();}catch(e){}
+  if(u)URL.revokeObjectURL(u);
+  if(V.cv){V.cv.width=1;V.cv.height=1;}
+}
+/* copy the current frame into a small canvas (cheap to blit once per eye); only when a new frame exists, capped lower in eco */
+function capture(){
+  const vw=vid.videoWidth,vh=vid.videoHeight;
+  if(!vw||!vh||vid.readyState<2)return;
+  if(V.cw&&vid.currentTime===V.lt)return;
+  if(V.cw&&NOW-V.lastCap<(A.eco?66:33))return;
+  const sc=Math.min(1,(A.eco?256:384)/vw),cw=Math.max(2,Math.round(vw*sc)),ch=Math.max(2,Math.round(vh*sc));
+  if(!V.cv){V.cv=document.createElement('canvas');V.cx=V.cv.getContext('2d',{alpha:false});}
+  if(V.cv.width!==cw||V.cv.height!==ch){V.cv.width=cw;V.cv.height=ch;}
+  V.cx.drawImage(vid,0,0,cw,ch);V.lt=vid.currentTime;V.lastCap=NOW;V.cw=cw;V.ch=ch;
+}
+inp.addEventListener('change',()=>{
+  const f=inp.files&&inp.files[0];inp.value='';if(!f)return;
+  const old=V.url;V.url=URL.createObjectURL(f);if(old)URL.revokeObjectURL(old);
+  V.name=f.name;V.loaded=true;V.cw=0;V.lt=-1;V.scrub=null;
+  vid.src=V.url;vid.muted=V.muted;vid.volume=V.vol;vid.loop=V.loop;vid.defaultPlaybackRate=V.rate;vid.playbackRate=V.rate;
+  const w=wins.find(x=>x.app==='video'&&!x.cl);if(!w)openApp('video');
+  V.want=true;play();
+});
+vid.addEventListener('seeked',()=>{V.lt=-1;});
+vid.addEventListener('ended',()=>{V.want=false;});
+vid.addEventListener('error',()=>{if(!V.url)return;toast('Cannot play that video');release();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!vid.paused)vid.pause();});
+/* resource guard: pause decoding when the window is off-screen; free everything once it is closed */
+setInterval(()=>{
+  if(!V.loaded)return;
+  if(!wins.some(w=>w.app==='video'&&!w.cl)){release();return;}
+  if(!vid.paused&&NOW-V.seen>700)vid.pause();
+},500);
+
+APPS.video={title:'Video',w:320,h:296,draw(g){
+  const c=g.c,w=g.w,eye=g.eye,vh=160;
+  V.seen=NOW;
+  if(!V.loaded){
+    c.fillStyle='rgba(0,0,0,0.45)';c.fillRect(0,0,w,vh);
+    g.t('No video loaded',w/2,vh/2-22,{align:'center',size:14,weight:600});
+    g.t('Pick one from your phone',w/2,vh/2-2,{align:'center',size:11,color:'rgba(255,255,255,.6)'});
+    g.btn('open0',w/2-60,vh/2+16,120,34,'Open video',askVideo,{size:13,fill:ON});
+    g.t('Plays on-device, nothing is uploaded',w/2,vh+30,{align:'center',size:9.5,color:'rgba(255,255,255,.5)'});
+    return;
+  }
+  if(eye===0){if(V.want&&vid.paused&&!vid.ended&&NOW-V.rt>400)play();capture();}
+  const d=dur(),cur=vid.currentTime||0;
+  c.fillStyle='#000';c.fillRect(0,0,w,vh);
+  if(V.cw){const sc=Math.min(w/V.cw,vh/V.ch),dw=V.cw*sc,dh=V.ch*sc;c.drawImage(V.cv,(w-dw)/2,(vh-dh)/2,dw,dh);}
+  g.area(0,0,w,vh,{drag:()=>{},end:(tx,ty)=>{if(Math.abs(tx)<8&&Math.abs(ty)<8)toggle();}});
+  if(vid.paused){
+    c.fillStyle='rgba(0,0,0,0.35)';c.fillRect(0,0,w,vh);
+    c.beginPath();c.arc(w/2,vh/2,24,0,6.283);c.fillStyle='rgba(255,255,255,0.22)';c.fill();
+    c.beginPath();c.moveTo(w/2-7,vh/2-11);c.lineTo(w/2-7,vh/2+11);c.lineTo(w/2+12,vh/2);c.closePath();c.fillStyle='#fff';c.fill();
+    c.font='500 10px '+FONT;g.t(fit(c,V.name,w-16),8,10,{size:10,color:'rgba(255,255,255,.75)'});
+  }else if(vid.readyState<3)g.t('Loading…',w/2,vh/2,{align:'center',size:11,color:'rgba(255,255,255,.8)'});
+  /* seek slider */
+  const sy=vh+6,SX=12,SW=w-24,frac=V.scrub!=null?V.scrub:(d?clamp(cur/d,0,1):0);
+  const scrubTo=lx=>{if(!d)return;V.scrub=clamp((lx-SX)/SW,0,1);const t=performance.now();if(t-V.sk>250){V.sk=t;seekTo(V.scrub*d);}};
+  g.area(SX-8,sy-2,SW+16,24,{start:()=>scrubTo(UI.drag.lx),drag:()=>scrubTo(UI.drag.lx),end:()=>{if(V.scrub!=null){seekTo(V.scrub*d);V.scrub=null;}}});
+  rr(c,SX,sy+8,SW,4,2);c.fillStyle='rgba(255,255,255,0.2)';c.fill();
+  if(frac>0){rr(c,SX,sy+8,Math.max(4,SW*frac),4,2);c.fillStyle=ACCENT;c.fill();}
+  c.beginPath();c.arc(SX+SW*frac,sy+10,V.scrub!=null?8:6.5,0,6.283);c.fillStyle='#fff';c.fill();
+  g.t(fmt(V.scrub!=null?V.scrub*d:cur),SX,sy+30,{size:10,color:'rgba(255,255,255,.75)'});
+  g.t(fmt(d),w-SX,sy+30,{size:10,align:'right',color:'rgba(255,255,255,.75)'});
+  /* transport */
+  const cy=vh+46;
+  g.btn('vb',8,cy,40,30,'−10',()=>skip(-10),{size:11});
+  g.btn('vp',52,cy,56,30,vid.paused?'Play':'Pause',toggle,{size:12,fill:ON});
+  g.btn('vf',112,cy,40,30,'+10',()=>skip(10),{size:11});
+  g.btn('vs',158,cy,44,30,V.rate+'x',cycleRate,{size:11.5});
+  g.btn('vl',206,cy,44,30,'Loop',toggleLoop,{size:11,fill:V.loop?ON:undefined});
+  g.btn('vo',254,cy,58,30,'Open',askVideo,{size:11});
+  /* volume slider */
+  const vy=vh+82,VX=90,VW=w-180,vv=V.muted?0:V.vol;
+  const setV=lx=>{setVol((lx-VX)/VW);};
+  g.btn('vm',8,vy,48,24,(V.muted||V.vol===0)?'Muted':'Sound',toggleMute,{size:10.5});
+  g.btn('vd',60,vy,24,24,'−',()=>setVol(V.vol-0.1),{size:14});
+  g.area(VX-6,vy,VW+12,24,{start:()=>setV(UI.drag.lx),drag:()=>setV(UI.drag.lx),end:savePrefs});
+  rr(c,VX,vy+10,VW,4,2);c.fillStyle='rgba(255,255,255,0.2)';c.fill();
+  if(vv>0){rr(c,VX,vy+10,Math.max(4,VW*vv),4,2);c.fillStyle=ACCENT;c.fill();}
+  c.beginPath();c.arc(VX+VW*vv,vy+12,6,0,6.283);c.fillStyle='#fff';c.fill();
+  g.btn('vu',236,vy,24,24,'+',()=>setVol(V.vol+0.1),{size:14});
+  g.t(Math.round(vv*100)+'%',286,vy+12,{size:10,align:'center',color:'rgba(255,255,255,.75)'});
+}};
+/* register in the App Library, dock colours, assistant and icon set (library grid gets one more row) */
+LIB.push('video');DCOL.video='#ffa45c';APPNAME.video='Video';ALIAS.video=['video','videos','video player','movie','movies'];
+APPS.library.h=350;
+const _icon0=icon0;
+icon0=function(c,id,x,y,r){
+  if(id!=='video'){_icon0(c,id,x,y,r);return;}
+  c.save();c.translate(x,y);c.lineWidth=1.6;c.lineCap='round';c.lineJoin='round';c.strokeStyle='#fff';c.fillStyle='#fff';
+  const k=r*0.5;rr(c,-k*1.3,-k*0.9,k*2.6,k*1.8,3);c.stroke();
+  c.beginPath();c.moveTo(-k*0.3,-k*0.5);c.lineTo(-k*0.3,k*0.5);c.lineTo(k*0.6,0);c.closePath();c.fill();
+  c.restore();
+};
+}
+
 /* ---------- hand trails + open/close effects (light: ring buffers, no shadowBlur, no per-frame allocation) ---------- */
 const TIPS=[4,8,12,16,20],TCOL=['143,227,200','255,255,255','190,235,255','190,235,255','190,235,255'];
 const fx=[];let lastTrT=0;
